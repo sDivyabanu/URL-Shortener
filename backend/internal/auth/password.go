@@ -2,8 +2,6 @@
 package auth
 
 import (
-	"errors"
-
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -43,6 +41,3 @@ func (h *PasswordHasher) Verify(hash, password string) bool {
 func (h *PasswordHasher) VerifyDummy(password string) {
 	_ = bcrypt.CompareHashAndPassword(h.dummyHash, []byte(password))
 }
-
-// ErrPasswordTooLong is returned for passwords over bcrypt's 72-byte limit.
-var ErrPasswordTooLong = errors.New("password exceeds 72 bytes")
