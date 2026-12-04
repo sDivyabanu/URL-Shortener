@@ -1,0 +1,47 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# One free web service (nginx + Go API in one container) and a free Key Value
+# (Valkey) instance for the redirect cache. PostgreSQL is external (Supabase):
+# Render asks for DATABASE_URL when the Blueprint is first created.
+services:
+  - type: web
+    name: url-shortener
+    runtime: docker
+    plan: free
+    # Same region as the Key Value instance (required for its internal URL);
+    # Singapore is the closest Render region to the Supabase project (Sydney).
+    region: singapore
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    maxShutdownDelaySeconds: 30
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Supabase session pooler URL, entered in the Render dashboard
+      - key: JWT_SECRET
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: url-shortener-cache
+          property: connectionString
+      # Render's load balancer terminates TLS and appends the client IP to X-Forwarded-For.
+      - key: TRUST_FORWARDED_FOR_LAST
+        value: "on"
+      # The free instance has 0.1 CPU: cost 10 keeps a login near 0.1-0.3 s instead of ~1 s.
+      - key: BCRYPT_COST
+        value: "10"
+      # The Supabase session pooler limits client connections on the free plan.
+      - key: DB_MAX_CONNS
+        value: "5"
+      - key: DB_MIN_CONNS
+        value: "0"
+      - key: LOG_LEVEL
+        value: info
+
+  - type: keyvalue
+    name: url-shortener-cache
+    plan: free
+    region: singapore
+    ipAllowList: [] # internal connections only
+    maxmemoryPolicy: allkeys-lru

@@ -79,7 +79,7 @@ func run() error {
 	// ---- Redis (optional) ----
 	var store cache.Store = cache.Noop{}
 	if cfg.RedisURL != "" {
-		rs, err := cache.NewRedis(cfg.RedisURL)
+		rs, err := cache.NewRedis(cfg.RedisURL, cfg.RedisPassword)
 		if err != nil {
 			return err
 		}

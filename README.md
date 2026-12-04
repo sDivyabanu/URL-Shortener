@@ -223,7 +223,9 @@ frontend/
     context/ hooks/    Auth + toast providers, data-fetching and utility hooks
     services/          Axios client (token refresh) and API wrappers
     utils/ types/      Formatting, validation, error helpers, API types
-  nginx.conf           Production web server + reverse proxy
+  nginx.conf.template  Web server + reverse proxy (rendered with envsubst at container start)
+infra/                 AWS CDK app (CloudFront, ECS Fargate, RDS, ElastiCache), cdk-nag, smoke test
+docs/aws-deployment.md AWS architecture, costs, deploy and operations guide
 docker-compose.yml     Postgres, Redis, API, frontend
 ```
 
@@ -446,7 +448,7 @@ What the tests cover:
 - **Click counts are eventually consistent.** Clicks are recorded asynchronously, so counts may lag a redirect by a moment. Click-limited links are counted synchronously.
 - **User-Agent parsing is heuristic and coarse.** This is on purpose.
 - **Swagger UI loads its assets from a CDN** (unpkg), so the docs page needs internet access.
-- **The Compose setup is for a single host.** For production, put TLS in front, set `APP_ENV=production` and `COOKIE_SECURE=true`, and use managed Postgres and Redis.
+- **The Compose setup is for a single host.** To deploy, see [docs/render-deployment.md](docs/render-deployment.md) (Render + Supabase, free tier) or [docs/aws-deployment.md](docs/aws-deployment.md) (CloudFront, ECS Fargate, RDS, ElastiCache).
 
 ---
 

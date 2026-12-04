@@ -1,0 +1,13 @@
+# Applies to builds whose context is the repository root (deploy/render/Dockerfile).
+.git
+**/node_modules
+**/dist
+**/coverage
+**/cdk.out
+infra
+docs
+**/*.exe
+**/*.test
+**/*.log
+**/.env
+**/.env.*

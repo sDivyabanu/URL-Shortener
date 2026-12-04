@@ -1,0 +1,106 @@
+# Serves the built SPA and puts the whole app behind one origin:
+#   /api/*, /health, /ready  -> Go backend
+#   /<short-code>            -> Go backend (redirects)
+#   everything else          -> index.html (client-side routes)
+#
+# This is an envsubst template (rendered by the nginx image at startup):
+#   API_UPSTREAM                     host:port of the Go API
+#                                    (Compose: backend:8080, ECS task: 127.0.0.1:8081)
+#   TRUST_CLOUDFRONT_VIEWER_ADDRESS  "on" only when every request arrives through
+#                                    CloudFront, which sets CloudFront-Viewer-Address.
+#                                    Leave "off" otherwise, or clients could spoof it.
+#   TRUST_FORWARDED_FOR_LAST         "on" only behind a single trusted load balancer that
+#                                    appends the client IP to X-Forwarded-For (e.g. Render):
+#                                    the last entry is then the address it saw.
+#   NGINX_PORT                       port nginx listens on (8080; Render: $PORT)
+
+upstream backend {
+    server ${API_UPSTREAM};
+    keepalive 16;
+}
+
+# Real client IP, in order of preference:
+#   1. CloudFront's viewer address (ip:port), when trusted
+#   2. the last X-Forwarded-For entry, when trusted (added by the platform's load balancer)
+#   3. the TCP peer
+map $http_cloudfront_viewer_address $cf_viewer_ip {
+    "~^(?<ip>.+):[0-9]+$" $ip;
+    default "";
+}
+map $http_x_forwarded_for $xff_last {
+    "~(?<last>[^,\s]+)\s*$" $last;
+    default "";
+}
+map "${TRUST_FORWARDED_FOR_LAST}|$xff_last" $lb_client_ip {
+    "~^on\|(?<v>.+)$" $v;
+    default $remote_addr;
+}
+map "${TRUST_CLOUDFRONT_VIEWER_ADDRESS}|$cf_viewer_ip" $client_ip {
+    "~^on\|(?<v>.+)$" $v;
+    default $lb_client_ip;
+}
+map "${TRUST_FORWARDED_FOR_LAST}|$http_x_forwarded_proto" $lb_proto {
+    "~^on\|(?<p>https?)$" $p;
+    default $scheme;
+}
+map "${TRUST_CLOUDFRONT_VIEWER_ADDRESS}|$http_cloudfront_forwarded_proto" $client_proto {
+    "~^on\|(?<p>https?)$" $p;
+    default $lb_proto;
+}
+
+server {
+    listen ${NGINX_PORT};
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    server_tokens off;
+    client_max_body_size 1m;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    gzip_min_length 1024;
+
+    # Shared proxy settings. Overwrite (never append) client IP headers so they
+    # cannot be spoofed past the rate limiter.
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $client_ip;
+    proxy_set_header X-Forwarded-For $client_ip;
+    proxy_set_header True-Client-IP $client_ip;
+    proxy_set_header X-Forwarded-Proto $client_proto;
+
+    location /api/ {
+        proxy_pass http://backend;
+    }
+
+    location = /health { proxy_pass http://backend; }
+    location = /ready  { proxy_pass http://backend; }
+
+    # Fingerprinted build assets can be cached forever.
+    location /assets/ {
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    # Client-side routes. These names are reserved aliases in the backend, so
+    # they can never be short codes.
+    location ~ ^/(login|register|dashboard|stats)(/|$) {
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files /index.html =404;
+    }
+
+    # A single path segment that looks like a short code goes to the redirector.
+    location ~ "^/[A-Za-z0-9_-]{3,32}$" {
+        proxy_pass http://backend;
+    }
+
+    location / {
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri /index.html;
+    }
+}
