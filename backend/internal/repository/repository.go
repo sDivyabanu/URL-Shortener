@@ -14,9 +14,9 @@ import (
 
 // Repository errors. Services translate these into apperror values.
 var (
-	ErrNotFound      = errors.New("not found")
-	ErrDuplicate     = errors.New("duplicate key")
-	ErrLimitReached  = errors.New("click limit reached")
+	ErrNotFound     = errors.New("not found")
+	ErrDuplicate    = errors.New("duplicate key")
+	ErrLimitReached = errors.New("click limit reached")
 )
 
 // UserRepository persists users.
