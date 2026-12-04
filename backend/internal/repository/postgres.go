@@ -209,15 +209,14 @@ func escapeLike(s string) string {
 }
 
 func (r *PostgresURLs) List(ctx context.Context, userID uuid.UUID, p models.URLListParams, now time.Time) ([]models.URL, int, error) {
-	args := []any{userID, now}
+	args := []any{userID}
 	where := []string{"user_id = $1", "deleted_at IS NULL"}
-	switch p.Status {
-	case "active":
-		where = append(where, condActive)
-	case "inactive":
-		where = append(where, condInactive)
-	case "expired":
-		where = append(where, condExpired)
+	// Status predicates compare against `now`; bind it only when used so
+	// PostgreSQL never sees an unreferenced (untyped) parameter.
+	statusCond := map[string]string{"active": condActive, "inactive": condInactive, "expired": condExpired}[p.Status]
+	if statusCond != "" {
+		args = append(args, now)
+		where = append(where, strings.ReplaceAll(statusCond, "$NOW", fmt.Sprintf("$%d", len(args))))
 	}
 	if s := strings.TrimSpace(p.Search); s != "" {
 		args = append(args, "%"+escapeLike(s)+"%")
@@ -231,7 +230,7 @@ func (r *PostgresURLs) List(ctx context.Context, userID uuid.UUID, p models.URLL
 	if strings.EqualFold(p.Order, "asc") {
 		dir = "ASC"
 	}
-	whereSQL := strings.ReplaceAll(strings.Join(where, " AND "), "$NOW", "$2")
+	whereSQL := strings.Join(where, " AND ")
 	args = append(args, p.PageSize, (p.Page-1)*p.PageSize)
 	q := fmt.Sprintf(`SELECT %s, COUNT(*) OVER() FROM urls WHERE %s ORDER BY %s %s, id %s LIMIT $%d OFFSET $%d`,
 		urlCols, whereSQL, col, dir, dir, len(args)-1, len(args))
