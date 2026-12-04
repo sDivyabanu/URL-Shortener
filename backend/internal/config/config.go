@@ -24,13 +24,15 @@ type Config struct {
 	// CORSAllowedOrigins lists origins allowed to call the API with credentials.
 	CORSAllowedOrigins []string
 
-	DatabaseURL      string
-	DBMaxConns       int32
-	DBMinConns       int32
-	DBMaxConnIdle    time.Duration
-	DBMaxConnLife    time.Duration
-	AutoMigrate      bool
-	RedisURL         string
+	DatabaseURL   string
+	DBMaxConns    int32
+	DBMinConns    int32
+	DBMaxConnIdle time.Duration
+	DBMaxConnLife time.Duration
+	AutoMigrate   bool
+	RedisURL      string
+	// RedisPassword overrides any password in RedisURL (e.g. an ElastiCache AUTH token injected as a secret).
+	RedisPassword    string
 	CacheTTL         time.Duration
 	NegativeCacheTTL time.Duration
 
@@ -72,13 +74,14 @@ func Load() (*Config, error) {
 		BaseURL:                 strings.TrimRight(getStr("BASE_URL", "http://localhost:8080"), "/"),
 		FrontendURL:             strings.TrimRight(getStr("FRONTEND_URL", "http://localhost:5173"), "/"),
 		CORSAllowedOrigins:      getList("CORS_ALLOWED_ORIGINS", []string{"http://localhost:5173"}),
-		DatabaseURL:             getStr("DATABASE_URL", ""),
+		DatabaseURL:             DatabaseURLFromEnv(),
 		DBMaxConns:              int32(getInt("DB_MAX_CONNS", 20)),
 		DBMinConns:              int32(getInt("DB_MIN_CONNS", 2)),
 		DBMaxConnIdle:           getDuration("DB_MAX_CONN_IDLE", 5*time.Minute),
 		DBMaxConnLife:           getDuration("DB_MAX_CONN_LIFETIME", time.Hour),
 		AutoMigrate:             getBool("AUTO_MIGRATE", true),
 		RedisURL:                getStr("REDIS_URL", ""),
+		RedisPassword:           getStr("REDIS_PASSWORD", ""),
 		CacheTTL:                getDuration("CACHE_TTL", time.Hour),
 		NegativeCacheTTL:        getDuration("NEGATIVE_CACHE_TTL", 30*time.Second),
 		JWTSecret:               getStr("JWT_SECRET", ""),
@@ -108,6 +111,31 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
+// DatabaseURLFromEnv returns DATABASE_URL when set. Otherwise it assembles a URL
+// from DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME and DB_SSLMODE, which is
+// how managed platforms (e.g. ECS with an RDS-generated secret) inject credentials.
+// The password is escaped, so it may contain any character. Returns "" when
+// neither form is configured.
+func DatabaseURLFromEnv() string {
+	if v := getStr("DATABASE_URL", ""); v != "" {
+		return v
+	}
+	host := getStr("DB_HOST", "")
+	if host == "" {
+		return ""
+	}
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(getStr("DB_USER", "postgres"), os.Getenv("DB_PASSWORD")),
+		Host:   host + ":" + getStr("DB_PORT", "5432"),
+		Path:   "/" + getStr("DB_NAME", "postgres"),
+	}
+	q := url.Values{}
+	q.Set("sslmode", getStr("DB_SSLMODE", "require"))
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // IsProduction reports whether the app runs in production mode.
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
@@ -124,7 +152,7 @@ func (c *Config) BaseHost() string {
 func (c *Config) Validate() error {
 	var errs []error
 	if c.DatabaseURL == "" {
-		errs = append(errs, errors.New("DATABASE_URL is required"))
+		errs = append(errs, errors.New("DATABASE_URL (or DB_HOST and related DB_* variables) is required"))
 	}
 	if len(c.JWTSecret) < 32 {
 		errs = append(errs, errors.New("JWT_SECRET must be at least 32 characters"))
