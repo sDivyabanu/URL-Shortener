@@ -1,0 +1,451 @@
+openapi: 3.0.3
+info:
+  title: Snip URL Shortener API
+  version: 1.0.0
+  description: |
+    REST API for the Snip URL shortener.
+
+    **Authentication.** `POST /auth/login` and `/auth/register` return a short-lived JWT
+    access token in the body and set a long-lived refresh token in an HTTP-only,
+    `SameSite=Strict` cookie scoped to `/api/v1/auth`. Send the access token as
+    `Authorization: Bearer <token>`. When it expires, call `POST /auth/refresh`
+    (the cookie is sent automatically) to receive a new access token; refresh tokens
+    rotate on every use and reuse of an old token revokes the whole session.
+
+    **Errors.** Every error uses the same envelope:
+    `{"error": {"code": "validation_error", "message": "...", "fields": {"url": "..."}}}`.
+    Codes: `validation_error` (422), `unauthorized` (401), `forbidden` (403),
+    `not_found` (404), `conflict` (409), `gone` (410), `payload_too_large` (413),
+    `rate_limited` (429, with `Retry-After`), `internal_error` (500).
+servers:
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: Auth
+  - name: URLs
+  - name: Analytics
+  - name: Public
+  - name: System
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+  parameters:
+    UrlId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Days:
+      name: days
+      in: query
+      description: Analytics window in days (1-365, default 30).
+      schema: { type: integer, minimum: 1, maximum: 365, default: 30 }
+  responses:
+    Error:
+      description: Error response
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: validation_error }
+            message: { type: string }
+            reason: { type: string, description: 'Refines `gone` errors: expired, inactive, deleted, limit_reached' }
+            fields:
+              type: object
+              additionalProperties: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AuthResponse:
+      type: object
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        access_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_at: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      required: [email, password, name]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        password: { type: string, minLength: 8, maxLength: 72, description: Must contain a letter and a digit. }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    URL:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        short_code: { type: string, example: aB3xY9k }
+        short_url: { type: string, example: 'http://localhost:8080/aB3xY9k' }
+        original_url: { type: string, format: uri }
+        title: { type: string }
+        is_custom: { type: boolean }
+        is_active: { type: boolean }
+        is_public_stats: { type: boolean }
+        expires_at: { type: string, format: date-time, nullable: true }
+        max_clicks: { type: integer, format: int64, nullable: true }
+        click_count: { type: integer, format: int64 }
+        last_clicked_at: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [active, inactive, expired, limit_reached] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateURLRequest:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri, maxLength: 2048, description: 'Absolute http(s) URL. Private/local hosts, credentials and dangerous schemes are rejected.' }
+        alias: { type: string, pattern: '^[A-Za-z0-9_-]{3,32}$', description: Custom alias (authenticated users only). Reserved words are rejected. }
+        title: { type: string, maxLength: 200 }
+        expires_at: { type: string, format: date-time, description: Must be in the future (authenticated only). Guest links expire after GUEST_LINK_TTL. }
+        max_clicks: { type: integer, minimum: 1, maximum: 1000000000, description: Authenticated only. }
+        is_public_stats: { type: boolean, description: Expose limited stats at /public/stats/{code} (authenticated only). }
+    UpdateURLRequest:
+      type: object
+      description: Omitted fields are unchanged. `expires_at` and `max_clicks` accept null to clear them.
+      properties:
+        original_url: { type: string, format: uri }
+        alias: { type: string, pattern: '^[A-Za-z0-9_-]{3,32}$' }
+        title: { type: string, maxLength: 200 }
+        is_active: { type: boolean }
+        is_public_stats: { type: boolean }
+        expires_at: { type: string, format: date-time, nullable: true }
+        max_clicks: { type: integer, nullable: true, minimum: 1 }
+    URLPage:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/URL' } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total_items: { type: integer }
+        total_pages: { type: integer }
+    DayCount:
+      type: object
+      properties:
+        date: { type: string, format: date, description: Bucket start (UTC). }
+        count: { type: integer, format: int64 }
+    LabelCount:
+      type: object
+      properties:
+        label: { type: string }
+        count: { type: integer, format: int64 }
+    ClickEvent:
+      type: object
+      description: No IP address or raw user agent is stored.
+      properties:
+        clicked_at: { type: string, format: date-time }
+        referrer: { type: string, description: 'Referrer host only, or "Direct".' }
+        device_type: { type: string, enum: [desktop, mobile, tablet, bot, unknown] }
+        browser: { type: string }
+        os: { type: string }
+        short_code: { type: string }
+    Breakdowns:
+      type: object
+      properties:
+        referrers: { type: array, items: { $ref: '#/components/schemas/LabelCount' } }
+        devices: { type: array, items: { $ref: '#/components/schemas/LabelCount' } }
+        browsers: { type: array, items: { $ref: '#/components/schemas/LabelCount' } }
+        os: { type: array, items: { $ref: '#/components/schemas/LabelCount' } }
+    Overview:
+      allOf:
+        - $ref: '#/components/schemas/Breakdowns'
+        - type: object
+          properties:
+            total_urls: { type: integer }
+            total_clicks: { type: integer }
+            active_urls: { type: integer }
+            expired_urls: { type: integer }
+            inactive_urls: { type: integer }
+            days: { type: integer }
+            clicks_in_period: { type: integer }
+            daily: { type: array, items: { $ref: '#/components/schemas/DayCount' } }
+            weekly: { type: array, items: { $ref: '#/components/schemas/DayCount' } }
+            top_urls:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  short_code: { type: string }
+                  original_url: { type: string }
+                  title: { type: string }
+                  click_count: { type: integer }
+            recent_clicks: { type: array, items: { $ref: '#/components/schemas/ClickEvent' } }
+            recent_urls: { type: array, items: { $ref: '#/components/schemas/URL' } }
+    URLAnalytics:
+      allOf:
+        - $ref: '#/components/schemas/Breakdowns'
+        - type: object
+          properties:
+            url: { $ref: '#/components/schemas/URL' }
+            days: { type: integer }
+            clicks_in_period: { type: integer }
+            daily: { type: array, items: { $ref: '#/components/schemas/DayCount' } }
+            weekly: { type: array, items: { $ref: '#/components/schemas/DayCount' } }
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Liveness probe
+      responses:
+        '200': { description: Process is running }
+  /ready:
+    get:
+      tags: [System]
+      summary: Readiness probe
+      description: 200 when PostgreSQL is reachable. Redis being down reports `degraded` (redirects fall back to PostgreSQL).
+      responses:
+        '200': { description: Ready or degraded }
+        '503': { description: PostgreSQL unavailable }
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RegisterRequest' } } }
+      responses:
+        '201':
+          description: Account created; refresh cookie set
+          content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LoginRequest' } } }
+      responses:
+        '200':
+          description: Logged in; refresh cookie set
+          content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate the refresh token and get a new access token
+      security: [{ refreshCookie: [] }]
+      responses:
+        '200':
+          description: New access token; refresh cookie rotated
+          content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out
+      description: Revokes the session's refresh tokens, denylists the current access token and clears the cookie.
+      security: [{ bearerAuth: [] }, { refreshCookie: [] }, {}]
+      responses:
+        '204': { description: Logged out }
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user profile
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { type: object, properties: { user: { $ref: '#/components/schemas/User' } } }
+        '401': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [Auth]
+      summary: Update display name
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string } } }
+      responses:
+        '200': { description: Updated profile }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/password:
+    put:
+      tags: [Auth]
+      summary: Change password
+      description: Revokes all other sessions and returns a fresh session.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string }
+      responses:
+        '200':
+          description: Password changed
+          content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/urls:
+    post:
+      tags: [URLs]
+      summary: Shorten a URL
+      description: Works for guests (basic links that expire after GUEST_LINK_TTL) and authenticated users (all options).
+      security: [{ bearerAuth: [] }, {}]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateURLRequest' } } }
+      responses:
+        '201':
+          description: Created
+          content: { application/json: { schema: { $ref: '#/components/schemas/URL' } } }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [URLs]
+      summary: List your URLs
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: Matches destination, code and title. }
+        - { name: status, in: query, schema: { type: string, enum: [all, active, inactive, expired] } }
+        - { name: sort, in: query, schema: { type: string, enum: [created_at, click_count], default: created_at } }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+      responses:
+        '200':
+          description: Page of URLs
+          content: { application/json: { schema: { $ref: '#/components/schemas/URLPage' } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/urls/{id}:
+    parameters: [{ $ref: '#/components/parameters/UrlId' }]
+    get:
+      tags: [URLs]
+      summary: Get one of your URLs
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: URL
+          content: { application/json: { schema: { $ref: '#/components/schemas/URL' } } }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [URLs]
+      summary: Update a URL
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpdateURLRequest' } } }
+      responses:
+        '200':
+          description: Updated URL
+          content: { application/json: { schema: { $ref: '#/components/schemas/URL' } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [URLs]
+      summary: Delete a URL
+      description: Soft delete; the short code stays reserved and returns 410.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/analytics/overview:
+    get:
+      tags: [Analytics]
+      summary: Dashboard analytics across all your links
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Days' }]
+      responses:
+        '200':
+          description: Overview
+          content: { application/json: { schema: { $ref: '#/components/schemas/Overview' } } }
+  /api/v1/analytics/urls/{id}:
+    get:
+      tags: [Analytics]
+      summary: Analytics for one link
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/UrlId' }, { $ref: '#/components/parameters/Days' }]
+      responses:
+        '200':
+          description: Link analytics
+          content: { application/json: { schema: { $ref: '#/components/schemas/URLAnalytics' } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/analytics/urls/{id}/clicks:
+    get:
+      tags: [Analytics]
+      summary: Paginated click events for one link
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/UrlId' }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: Click page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ClickEvent' } }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  total_items: { type: integer }
+                  total_pages: { type: integer }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/qr/{code}:
+    get:
+      tags: [Public]
+      summary: QR code PNG for a short link
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: size, in: query, schema: { type: integer, minimum: 128, maximum: 1024, default: 256 } }
+        - { name: download, in: query, schema: { type: string, enum: ['1'] } }
+      responses:
+        '200':
+          description: PNG image
+          content: { image/png: { schema: { type: string, format: binary } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/public/stats/{code}:
+    get:
+      tags: [Public]
+      summary: Public statistics (only for links that opted in)
+      parameters: [{ name: code, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Public stats }
+        '404': { $ref: '#/components/responses/Error' }
+  /{shortCode}:
+    get:
+      tags: [Public]
+      summary: Redirect to the destination
+      parameters: [{ name: shortCode, in: path, required: true, schema: { type: string } }]
+      responses:
+        '302': { description: Redirect; Location header holds the destination }
+        '404': { description: Unknown code (HTML page) }
+        '410': { description: Expired, disabled, deleted or click limit reached (HTML page) }
