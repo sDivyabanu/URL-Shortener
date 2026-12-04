@@ -250,13 +250,13 @@ func (s *URLService) List(ctx context.Context, userID uuid.UUID, p models.URLLis
 
 // UpdateURLInput lists editable fields; absent fields are left unchanged.
 type UpdateURLInput struct {
-	OriginalURL   *string          `json:"original_url"`
-	Alias         *string          `json:"alias"`
-	Title         *string          `json:"title"`
-	IsActive      *bool            `json:"is_active"`
-	IsPublicStats *bool            `json:"is_public_stats"`
+	OriginalURL   *string             `json:"original_url"`
+	Alias         *string             `json:"alias"`
+	Title         *string             `json:"title"`
+	IsActive      *bool               `json:"is_active"`
+	IsPublicStats *bool               `json:"is_public_stats"`
 	ExpiresAt     Optional[time.Time] `json:"expires_at"`
-	MaxClicks     Optional[int64]  `json:"max_clicks"`
+	MaxClicks     Optional[int64]     `json:"max_clicks"`
 }
 
 // Update edits a URL and invalidates its cache entries.
