@@ -1,0 +1,7 @@
+node_modules/
+cdk.out/
+# Lookup cache: contains the AWS account ID and resource IDs. Never commit.
+cdk.context.json
+*.d.ts
+*.js
+!vitest.config.js
