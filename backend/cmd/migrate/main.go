@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"urlshortener/internal/config"
 	"urlshortener/internal/database"
 	"urlshortener/migrations"
 )
@@ -29,9 +30,9 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: migrate up | down [N] | status")
 	}
-	dsn := os.Getenv("DATABASE_URL")
+	dsn := config.DatabaseURLFromEnv()
 	if dsn == "" {
-		return fmt.Errorf("DATABASE_URL is required")
+		return fmt.Errorf("DATABASE_URL (or DB_HOST and related DB_* variables) is required")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
