@@ -24,14 +24,14 @@ type Config struct {
 	// CORSAllowedOrigins lists origins allowed to call the API with credentials.
 	CORSAllowedOrigins []string
 
-	DatabaseURL     string
-	DBMaxConns      int32
-	DBMinConns      int32
-	DBMaxConnIdle   time.Duration
-	DBMaxConnLife   time.Duration
-	AutoMigrate     bool
-	RedisURL        string
-	CacheTTL        time.Duration
+	DatabaseURL      string
+	DBMaxConns       int32
+	DBMinConns       int32
+	DBMaxConnIdle    time.Duration
+	DBMaxConnLife    time.Duration
+	AutoMigrate      bool
+	RedisURL         string
+	CacheTTL         time.Duration
 	NegativeCacheTTL time.Duration
 
 	JWTSecret       string
