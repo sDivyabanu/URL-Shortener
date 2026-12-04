@@ -132,10 +132,10 @@ type LabelCount struct {
 
 // URLSummary is the aggregate counts for a user's links.
 type URLSummary struct {
-	TotalURLs   int64 `json:"total_urls"`
-	TotalClicks int64 `json:"total_clicks"`
-	ActiveURLs  int64 `json:"active_urls"`
-	ExpiredURLs int64 `json:"expired_urls"`
+	TotalURLs    int64 `json:"total_urls"`
+	TotalClicks  int64 `json:"total_clicks"`
+	ActiveURLs   int64 `json:"active_urls"`
+	ExpiredURLs  int64 `json:"expired_urls"`
 	InactiveURLs int64 `json:"inactive_urls"`
 }
 
