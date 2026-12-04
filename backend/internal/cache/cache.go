@@ -62,10 +62,13 @@ type RedisStore struct {
 
 // NewRedis connects to Redis using a redis:// URL. Short timeouts keep the
 // redirect path fast if Redis becomes slow or unavailable.
-func NewRedis(redisURL string) (*RedisStore, error) {
+func NewRedis(redisURL string, password string) (*RedisStore, error) {
 	opts, err := redis.ParseURL(redisURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse REDIS_URL: %w", err)
+	}
+	if password != "" {
+		opts.Password = password
 	}
 	opts.DialTimeout = 2 * time.Second
 	opts.ReadTimeout = 300 * time.Millisecond
